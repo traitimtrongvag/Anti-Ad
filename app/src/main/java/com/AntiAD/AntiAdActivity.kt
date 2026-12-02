@@ -28,6 +28,7 @@ class AntiAdActivity : Activity() {
     private var settingsDialog: AlertDialog? = null
     private var shizukuDialog: AlertDialog? = null
     private var troubleshootingDialog: AlertDialog? = null
+    private var updateDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +39,7 @@ class AntiAdActivity : Activity() {
         configureAdditionalViews()
         configureBatteryOptimization()
         configureShizuku()
+        checkForAppUpdate()
     }
 
     override fun onResume() {
@@ -53,7 +55,7 @@ class AntiAdActivity : Activity() {
         super.onDestroy()
         listOf(
             debugLogDialog, aboutDialog, batteryOptimizationDialog,
-            settingsDialog, shizukuDialog, troubleshootingDialog
+            settingsDialog, shizukuDialog, troubleshootingDialog, updateDialog
         ).forEach { dialog ->
             if (dialog != null && dialog.isShowing) {
                 dialog.dismiss()
@@ -272,6 +274,39 @@ class AntiAdActivity : Activity() {
         findViewById<Button>(R.id.debug_log_btn)?.setOnClickListener {
             showDebugLogDialog()
         }
+    }
+
+    private fun checkForAppUpdate() {
+        ReleaseUpdateChecker.checkForUpdate(applicationContext, BuildConfig.VERSION_NAME) { releaseUrl ->
+            if (!isFinishing && !isDestroyed) {
+                showUpdateAvailableDialog(releaseUrl)
+            }
+        }
+    }
+
+    private fun showUpdateAvailableDialog(releaseUrl: String) {
+        val updateView = layoutInflater.inflate(R.layout.dialog_update_available, null)
+        updateDialog = AlertDialog.Builder(this)
+            .setView(updateView)
+            .create()
+            .also { dialog ->
+                dialog.setOnDismissListener { updateDialog = null }
+            }
+        updateDialog?.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        updateView.findViewById<Button>(R.id.btn_update_later)?.setOnClickListener {
+            updateDialog?.dismiss()
+        }
+        updateView.findViewById<Button>(R.id.btn_update_go_to)?.setOnClickListener {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl))
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivity(intent)
+                updateDialog?.dismiss()
+            } else {
+                Toast.makeText(this, R.string.update_link_error, Toast.LENGTH_SHORT).show()
+            }
+        }
+        updateDialog?.show()
     }
 
     private fun showSettingsDialog() {
