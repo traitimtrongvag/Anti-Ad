@@ -118,17 +118,10 @@ class AntiAdActivity : Activity() {
                         startService(intent)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        setNotificationPostingRequestPermission(true)
-                        if (!preference.isNotificationPostingPermissionGranted()) {
-                            if (preference.isNotificationPermissionRequested()) {
-                                navigateToSettingsPageToGrantNotificationPostingPermission()
-                            } else {
-                                ActivityCompat.requestPermissions(
-                                    activity,
-                                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                                    NOTIFICATION_PERMISSION_REQUEST_CODE
-                                )
-                            }
+                        if (!checkNotificationPostingPermission(activity)) {
+                            requestNotificationPostingPermission()
+                        } else {
+                            preference.setNotificationPostingPermission(true)
                         }
                     }
                 } else {
@@ -149,33 +142,52 @@ class AntiAdActivity : Activity() {
 
     private fun notificationPostingPermission() {
         val preference = Preference(applicationContext)
-        val activity = this
-
-        if (preference.isNotificationsEnabled()) {
-            setNotificationPostingRequestPermission(true)
-        }
+        val isGranted = checkNotificationPostingPermission(applicationContext)
+        preference.setNotificationPostingPermission(isGranted)
 
         findViewById<Button>(R.id.grant_notification_posting_permission)?.run {
-            if (preference.isNotificationPostingPermissionGranted()) {
+            visibility = View.VISIBLE
+            if (isGranted) {
                 this.text = getString(R.string.granted)
                 this.isEnabled = false
+            } else {
+                this.text = getString(R.string.grant_notification_posting_permission_button)
+                this.isEnabled = true
             }
             this.setOnClickListener {
-                when (preference.isNotificationPermissionRequested()) {
-                    true -> navigateToSettingsPageToGrantNotificationPostingPermission()
-                    false -> ActivityCompat.requestPermissions(
-                        activity,
-                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                        NOTIFICATION_PERMISSION_REQUEST_CODE
-                    )
-                }
+                requestNotificationPostingPermission()
             }
+        }
+    }
+
+    private fun requestNotificationPostingPermission() {
+        val preference = Preference(applicationContext)
+        if (preference.isNotificationPermissionRequested()) {
+            navigateToSettingsPageToGrantNotificationPostingPermission()
+        } else {
+            setNotificationPostingRequestPermission(true)
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_PERMISSION_REQUEST_CODE
+            )
         }
     }
 
     private fun setNotificationPostingRequestPermission(request: Boolean) {
         val preference = Preference(applicationContext)
         preference.setNotificationPermissionRequested(request)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
+            configurePermission()
+        }
     }
 
     private fun navigateToSettingsPageToGrantNotificationPostingPermission() {
