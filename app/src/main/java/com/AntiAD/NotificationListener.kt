@@ -151,6 +151,7 @@ class NotificationListener : NotificationListenerService() {
         logNotificationAccessState("listener disconnected")
         logLifecycle("Listener Disconnected", "Notification Listener Disconnected", "Lifecycle Event")
         resetProcessingState(InterruptState.IDLE)
+        lastAdElapsedRealtime = null
         if (!checkNotificationListenerPermission(applicationContext)) {
             stopForeground(true)
             stopSelf()
@@ -257,6 +258,7 @@ class NotificationListener : NotificationListenerService() {
 
         if (activeAdNotifications.replace(activeAds)) {
             muteForAd()
+            handleAdDetected(Preference(applicationContext))
         } else {
             unmute()
         }
@@ -380,6 +382,10 @@ class NotificationListener : NotificationListenerService() {
         updateNotification("Anti-Ad, resuming playback")
 
         logLifecycle("Resuming Playback", "Waiting for Spotify to resume playback", "Action")
+        if (!SpotifyController.openSpotify(applicationContext)) {
+            handleError("Failed to launch Spotify")
+            return
+        }
 
         // Wait for MediaController to become available (after force-stop + relaunch)
         SpotifyController.waitForMediaController(applicationContext, handler, object : SpotifyController.MediaControllerCallback {
