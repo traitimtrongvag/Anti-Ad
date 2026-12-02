@@ -32,6 +32,10 @@
     <string name="github_link" translatable="false">https://github.com/traitimtrongvag/Anti-Ad</string>
     <string name="github_issues_link" translatable="false">https://github.com/traitimtrongvag/Anti-Ad/issues/new</string>
     <string name="notifications_optional">Notification updates (optional)</string>
+    <string name="update_available_message">Heyyy, a new update is available!!!</string>
+    <string name="update_later">Later</string>
+    <string name="update_go_to">Go to</string>
+    <string name="update_link_error">Unable to open release page</string>
     <string name="close">Close</string>
     <string name="stop">Stop</string>
     <string name="disable_battery_optimization">Background Usage</string>
