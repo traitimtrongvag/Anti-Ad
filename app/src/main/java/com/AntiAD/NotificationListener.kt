@@ -25,6 +25,26 @@ class NotificationListener : NotificationListenerService() {
     private var unmuteRunnable: Runnable? = null
     private var rebindRequested = false
     private var listenerConnected = false
+    private var playbackRecovery: PlaybackRecovery? = null
+    private val spotifyRelauncher by lazy(LazyThreadSafetyMode.NONE) {
+        SpotifyRelauncher(object : SpotifyRelauncher.Actions {
+            override fun isShizukuRunning(): Boolean = ShizukuManager.isRunning()
+
+            override fun initializeShizuku() {
+                ShizukuManager.initialize(applicationContext)
+            }
+
+            override fun forceStopSpotify(): Boolean =
+                ShizukuManager.forceStopPackage(SPOTIFY_PACKAGE)
+
+            override fun launchSpotify(): Boolean = SpotifyController.openSpotify(applicationContext)
+
+            override fun log(message: String) {
+                Log.w(TAG, message)
+                logLifecycle("Spotify Relaunch", message, "Action")
+            }
+        })
+    }
     private val rebindRetryRunnable = Runnable {
         rebindRequested = false
         requestListenerRebind()
@@ -304,6 +324,8 @@ class NotificationListener : NotificationListenerService() {
 
     private fun resetProcessingState(state: InterruptState) {
         handler.removeCallbacksAndMessages(null)
+        playbackRecovery?.cancel()
+        playbackRecovery = null
         SpotifyController.disconnectMediaBrowser()
         releaseWakeLock()
         rebindRequested = false
@@ -341,34 +363,24 @@ class NotificationListener : NotificationListenerService() {
         currentState = InterruptState.INTERRUPTING
         updateNotification("Anti-Ad, interrupting Spotify")
 
-        // Re-check Shizuku availability in case it just became available
-        if (!ShizukuManager.isRunning()) {
-            ShizukuManager.initialize(applicationContext)
+        if (!spotifyRelauncher.forceStop()) {
+            handleError("Spotify force-stop failed; advertisement interruption was not completed")
+            return
         }
-
-        if (ShizukuManager.isRunning()) {
-            val stopped = ShizukuManager.forceStopPackage(SPOTIFY_PACKAGE)
-            if (stopped) {
-                if (isDebugEnabled(preference)) {
-                    LogManager.addLifecycleLog(LogEntry(
-                        appName = "Anti-Ad",
-                        timestamp = System.currentTimeMillis(),
-                        isAd = false,
-                        title = "Spotify Stopped",
-                        text = "Spotify force-stopped via Shizuku",
-                        subText = "Action"
-                    ))
-                }
-                currentState = InterruptState.WAITING_FOR_SPOTIFY_STOP
-                handler.postDelayed({
-                    connectAndResumeSpotify(preference)
-                }, 0)
-            } else {
-                handleError("Shizuku force-stop failed")
-            }
-        } else {
-            handleError("Shizuku not running")
+        if (isDebugEnabled(preference)) {
+            LogManager.addLifecycleLog(LogEntry(
+                appName = "Anti-Ad",
+                timestamp = System.currentTimeMillis(),
+                isAd = false,
+                title = "Spotify Stopped",
+                text = "Spotify force-stop command succeeded via Shizuku",
+                subText = "Action"
+            ))
         }
+        currentState = InterruptState.WAITING_FOR_SPOTIFY_STOP
+        handler.postDelayed({
+            connectAndResumeSpotify(preference)
+        }, 0)
     }
 
     private fun connectAndResumeSpotify(preference: Preference) {
@@ -387,44 +399,58 @@ class NotificationListener : NotificationListenerService() {
             return
         }
 
-        // Wait for MediaController to become available (after force-stop + relaunch)
-        SpotifyController.waitForMediaController(applicationContext, handler, object : SpotifyController.MediaControllerCallback {
-            override fun onControllerReady() {
-                pressPlayWithRetry(0)
+        lateinit var recovery: PlaybackRecovery
+        recovery = PlaybackRecovery(object : PlaybackRecovery.Actions {
+            override fun getPlaybackState(): SpotifyController.State =
+                SpotifyController.getPlaybackState(applicationContext)
+
+            override fun resumePlayback(): Boolean = SpotifyController.resumePlayback(applicationContext)
+
+            override fun sendMediaKey() {
+                ShizukuManager.sendMediaKey("KEYCODE_MEDIA_PLAY")
             }
 
-            override fun onTimeout() {
-                // MediaController never appeared, try media key as fallback
-                Log.w(TAG, "MediaController timed out, trying media key")
-                ShizukuManager.sendMediaKey("KEYCODE_MEDIA_PLAY")
-                handler.postDelayed({
-                    if (SpotifyController.getPlaybackState(applicationContext) != SpotifyController.State.PLAYING_MUSIC) {
-                        ShizukuManager.sendMediaKey("KEYCODE_MEDIA_PLAY")
+            override fun relaunchSpotify(): SpotifyRelauncher.Result = spotifyRelauncher.relaunch()
+
+            override fun waitForMediaController(onReady: () -> Unit, onTimeout: () -> Unit) {
+                SpotifyController.waitForMediaController(
+                    applicationContext,
+                    handler,
+                    object : SpotifyController.MediaControllerCallback {
+                        override fun onControllerReady() = onReady()
+                        override fun onTimeout() = onTimeout()
                     }
-                    finishInterruptFlow()
-                }, 1000)
+                )
+            }
+
+            override fun postDelayed(delayMs: Long, action: () -> Unit): PlaybackRecovery.Cancellation {
+                val runnable = Runnable { action() }
+                handler.postDelayed(runnable, delayMs)
+                return object : PlaybackRecovery.Cancellation {
+                    override fun cancel() {
+                        handler.removeCallbacks(runnable)
+                    }
+                }
+            }
+
+            override fun log(message: String) {
+                Log.d(TAG, message)
+                logLifecycle("Playback Recovery", message, "Action")
+            }
+
+            override fun onComplete(success: Boolean, reason: String) {
+                if (playbackRecovery !== recovery) return
+                playbackRecovery = null
+                if (success) finishInterruptFlow() else handleError(reason)
             }
         })
-    }
-
-    private fun pressPlayWithRetry(attempt: Int) {
-        val maxAttempts = 3
-        if (attempt >= maxAttempts) {
-            Log.w(TAG, "Spotify did not confirm playback after $maxAttempts play attempts")
-            finishInterruptFlow()
-            return
-        }
-
-        SpotifyController.resumePlayback(applicationContext)
-        handler.postDelayed({
-            when (SpotifyController.getPlaybackState(applicationContext)) {
-                SpotifyController.State.PLAYING_MUSIC -> finishInterruptFlow()
-                else -> pressPlayWithRetry(attempt + 1)
-            }
-        }, 500)
+        playbackRecovery = recovery
+        recovery.start()
     }
 
     private fun finishInterruptFlow() {
+        playbackRecovery?.cancel()
+        playbackRecovery = null
         releaseWakeLock()
         SpotifyController.disconnectMediaBrowser()
         currentState = InterruptState.LISTENING
