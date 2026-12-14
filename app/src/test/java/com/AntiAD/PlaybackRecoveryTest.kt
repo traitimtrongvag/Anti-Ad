@@ -132,7 +132,7 @@ class PlaybackRecoveryTest {
         assertEquals(2, actions.controllerWaits)
         assertEquals(1, actions.relaunches)
 
-        actions.playbackState = SpotifyController.State.PLAYING_MUSIC
+        actions.playbackStatus = SpotifyController.State.PLAYING_MUSIC
         actions.controllerReady()
 
         assertEquals(3, actions.playCommands)
@@ -141,7 +141,7 @@ class PlaybackRecoveryTest {
 
     @Test
     fun doesNotSendPlayCommandsWhenMusicIsAlreadyPlaying() {
-        val actions = FakeActions().apply { playbackState = SpotifyController.State.PLAYING_MUSIC }
+        val actions = FakeActions().apply { playbackStatus = SpotifyController.State.PLAYING_MUSIC }
         val recovery = PlaybackRecovery(actions)
 
         recovery.start()
@@ -214,7 +214,7 @@ class PlaybackRecoveryTest {
 
         recovery.start()
         actions.controllerTimeout()
-        actions.playbackState = SpotifyController.State.PLAYING_MUSIC
+        actions.playbackStatus = SpotifyController.State.PLAYING_MUSIC
         actions.runNextCheck()
         actions.controllerReady()
 
@@ -225,7 +225,7 @@ class PlaybackRecoveryTest {
     }
 
     private class FakeActions : PlaybackRecovery.Actions {
-        var playbackState = SpotifyController.State.PAUSED
+        var playbackStatus = SpotifyController.State.PAUSED
         var playbackOnAttempt = Int.MAX_VALUE
         var playbackOnMediaKey = Int.MAX_VALUE
         var failedPlayAttempts = 0
@@ -241,18 +241,18 @@ class PlaybackRecoveryTest {
         private var onReady: (() -> Unit)? = null
         private var onTimeout: (() -> Unit)? = null
 
-        override fun getPlaybackState() = playbackState
+        override fun getPlaybackState() = playbackStatus
 
         override fun resumePlayback(): Boolean {
             playCommands++
             if (playCommands <= failedPlayAttempts) return false
-            if (playCommands == playbackOnAttempt) playbackState = SpotifyController.State.PLAYING_MUSIC
+            if (playCommands == playbackOnAttempt) playbackStatus = SpotifyController.State.PLAYING_MUSIC
             return true
         }
 
         override fun sendMediaKey() {
             mediaKeyCommands++
-            if (mediaKeyCommands == playbackOnMediaKey) playbackState = SpotifyController.State.PLAYING_MUSIC
+            if (mediaKeyCommands == playbackOnMediaKey) playbackStatus = SpotifyController.State.PLAYING_MUSIC
         }
 
         override fun relaunchSpotify(): SpotifyRelauncher.Result {
